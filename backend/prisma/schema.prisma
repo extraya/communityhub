@@ -1,0 +1,133 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum GlobalRole {
+  USER
+  PLATFORM_ADMIN
+}
+
+enum CommunityRole {
+  OWNER
+  MODERATOR
+  MEMBER
+}
+
+enum RsvpStatus {
+  GOING
+  MAYBE
+  NOT_GOING
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  displayName  String
+  avatarUrl    String?
+  globalRole   GlobalRole @default(USER)
+  createdAt    DateTime @default(now())
+
+  memberships   Membership[]
+  posts         Post[]
+  createdEvents Event[]       @relation("EventCreator")
+  rsvps         EventRsvp[]
+  refreshTokens RefreshToken[]
+}
+
+// Refresh tokens are stored (hashed) so logout / rotation can invalidate them server-side.
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  tokenHash String
+  revoked   Boolean  @default(false)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Community {
+  id            String   @id @default(uuid())
+  name          String
+  slug          String   @unique
+  description   String?
+  coverImageUrl String?
+  isPrivate     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+
+  memberships Membership[]
+  posts       Post[]
+  events      Event[]
+}
+
+model Membership {
+  id          String        @id @default(uuid())
+  userId      String
+  communityId String
+  role        CommunityRole @default(MEMBER)
+  joinedAt    DateTime      @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, communityId])
+  @@index([communityId])
+}
+
+model Post {
+  id          String   @id @default(uuid())
+  communityId String
+  authorId    String
+  title       String
+  body        String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([communityId, createdAt])
+}
+
+model Event {
+  id          String   @id @default(uuid())
+  communityId String
+  createdById String
+  title       String
+  description String?
+  startsAt    DateTime
+  location    String?
+  capacity    Int
+  goingCount  Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  community Community   @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  createdBy User        @relation("EventCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  rsvps     EventRsvp[]
+
+  @@index([communityId, startsAt])
+}
+
+// goingCount is a denormalised, transaction-maintained counter used to enforce
+// capacity atomically without needing SELECT ... FOR UPDATE on a COUNT() scan.
+model EventRsvp {
+  id        String     @id @default(uuid())
+  eventId   String
+  userId    String
+  status    RsvpStatus @default(GOING)
+  createdAt DateTime   @default(now())
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+}
